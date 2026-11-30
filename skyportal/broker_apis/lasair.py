@@ -119,6 +119,34 @@ def _position(places, keys):
     return None
 
 
+def _annotations_from_prefixed_columns(*places):
+    """Group ``topic:field`` keys into annotation entries, one per topic.
+
+    A Lasair filter joins annotator and other tables and SELECTs flat columns.
+    Aliasing those columns ``"<topic>:<field>"`` lets each prefix become one
+    annotation. ``classdict``/``classjson`` strings are parsed as JSON.
+    """
+    by_topic = {}
+    for place in places:
+        if not isinstance(place, dict):
+            continue
+        for key, value in place.items():
+            if not isinstance(key, str) or ":" not in key or value in (None, ""):
+                continue
+            topic, _, field = key.partition(":")
+            topic, field = topic.strip(), field.strip()
+            if not topic or not field:
+                continue
+            if field in ("classdict", "classjson") and isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except Exception:
+                    pass
+            entry = by_topic.setdefault(topic, {"topic": topic})
+            entry.setdefault(field, value)
+    return list(by_topic.values())
+
+
 def _lsst_sources(payload):
     """The diaSources a Lasair LSST record carries, if any.
 
@@ -193,7 +221,7 @@ def _normalize_lsst_alert(payload, object_id):
             {k: r[k] for k in ("jd", "magpsf", "sigmapsf", "band", "ra", "dec")}
             for r in detections
         ],
-        "annotations": [],
+        "annotations": _annotations_from_prefixed_columns(payload, alert, dia_object),
     }
 
 
@@ -242,6 +270,9 @@ def _normalize_object(obj, object_id):
                     pass
             entry["classdict"] = classdict
         annotations.append(entry)
+    annotations.extend(
+        _annotations_from_prefixed_columns(obj, object_data, lasair_data)
+    )
     return {
         "objectId": obj.get("objectId") or object_id,
         "candidate": {
@@ -644,12 +675,18 @@ def normalize_stream_message(payload, object_id):
     return _normalize_object(payload, object_id)
 
 
-async def _ingest_object(broker, oid, survey, filter_ids, payload=None, token=None):
+async def _ingest_object(
+    broker, oid, survey, filter_ids, payload=None, token=None, annotator_columns=None
+):
     """Register one Lasair object as a Candidate and save any annotator
     annotations it carried. The photometry is the stream message's, or BOOM's
     when there is no message (backfill, polling) or the message lacks the
     photometry or the position, and the cutouts are BOOM's. Lasair is asked for
     the object only when BOOM does not hold it.
+
+    ``annotator_columns`` carries extra ``topic:field`` values that did not
+    travel with the payload — typically the Lasair filter's SELECTed columns
+    during a backfill, where only ``diaObjectId`` reaches the normalizer.
     """
     from baselayer.app.models import async_plain_session_factory
 
@@ -687,6 +724,10 @@ async def _ingest_object(broker, oid, survey, filter_ids, payload=None, token=No
                     _retry_cutouts(oid, survey)
                 except Exception as e:
                     log(f"No cutouts for {oid}: {e}")
+        if annotator_columns:
+            data.setdefault("annotations", []).extend(
+                _annotations_from_prefixed_columns(annotator_columns)
+            )
         await save_object_as_candidate(
             data,
             survey,
@@ -1278,10 +1319,19 @@ async def _run_backfill(
     )
     rows = rows or []
     oids = []
+    columns_by_oid = {}
     for row in rows:
         oid = row.get("diaObjectId") or row.get("objectId") or row.get("object")
-        if oid is not None and str(oid) not in oids:
-            oids.append(str(oid))
+        if oid is None:
+            continue
+        oid = str(oid)
+        if oid not in columns_by_oid:
+            oids.append(oid)
+        # The filter SELECTs its annotator columns aliased ``topic:field``; keep
+        # only those, so the normalizer builds annotations from them.
+        columns_by_oid[oid] = {
+            k: v for k, v in row.items() if isinstance(k, str) and ":" in k
+        }
     log(
         f"Lasair backfill (broker {broker.id}, filter {filter_row.id}): "
         f"{len(oids)} objects to ingest"
@@ -1294,7 +1344,14 @@ async def _run_backfill(
             break
         oid = pending.pop(0)
         try:
-            await _ingest_object(broker, oid, survey, [filter_row.id], token=token)
+            await _ingest_object(
+                broker,
+                oid,
+                survey,
+                [filter_row.id],
+                token=token,
+                annotator_columns=columns_by_oid.get(oid) or None,
+            )
             ingested += 1
         except Exception as e:
             log(f"Lasair backfill could not ingest {oid}: {e}")

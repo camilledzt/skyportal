@@ -123,3 +123,31 @@ def test_a_real_lsst_alert_normalizes_to_photometry_we_can_save():
         assert candidate.get(key) is not None, f"{key} did not survive normalization"
     assert normalized["prv_candidates"], "the lightcurve did not survive"
     assert all(r["jd"] and r["band"] for r in normalized["prv_candidates"])
+
+
+def test_filter_columns_aliased_by_topic_become_annotations():
+    # A Lasair filter joins annotator tables and SELECTs flat columns. Aliasing
+    # each column "<topic>:<field>" groups them back into one annotation per
+    # topic, with classdict parsed from JSON.
+    _, full = _real_alerts()
+    payload = dict(full)
+    payload["needle_lsst:classification"] = "KN"
+    payload["needle_lsst:classdict"] = '{"KN": 0.91, "SN": 0.05}'
+    payload["needle_lsst:explanation"] = "nearby, red, fast"
+    payload["sherlock:classification"] = "ORPHAN"
+
+    normalized = lasair._normalize_object(
+        payload, lasair._object_id_from_message(payload)
+    )
+    by_topic = {a["topic"]: a for a in normalized["annotations"]}
+    assert by_topic["needle_lsst"]["classification"] == "KN"
+    assert by_topic["needle_lsst"]["classdict"] == {"KN": 0.91, "SN": 0.05}
+    assert by_topic["needle_lsst"]["explanation"] == "nearby, red, fast"
+    assert by_topic["sherlock"]["classification"] == "ORPHAN"
+
+
+def test_prefixed_columns_ignore_non_prefixed_and_empty():
+    annotations = lasair._annotations_from_prefixed_columns(
+        {"ra": 1.0, "topic:field": "x", "empty:field": None, ":field": "x", "t:": "x"}
+    )
+    assert annotations == [{"topic": "topic", "field": "x"}]
