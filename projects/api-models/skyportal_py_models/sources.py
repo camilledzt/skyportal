@@ -145,6 +145,7 @@ class SourceSavedGroupResponse(GroupResponse):
     requested: bool | None = None
     saved_at: datetime | None = None
     saved_by: UserResponse | None = None
+    sync_marker: str | None = None
 
 
 class SourceDuplicateResponse(BaseModel):
@@ -340,6 +341,7 @@ class SavedSourceResponse(BaseModel):
     requested: bool | None = None
     unsaved_by_id: int | None = None
     unsaved_at: datetime | None = None
+    sync_marker: str | None = None
 
 
 class SourcesSaveSummaryPageResponse(BaseModel):

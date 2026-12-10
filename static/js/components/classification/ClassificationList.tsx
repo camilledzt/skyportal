@@ -179,7 +179,15 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     groups,
     obj_id,
     edits,
+    sync_marker,
   }: any) => {
+    const syncParts: string[] | null =
+      sync_marker && sync_marker.split(":").length === 4
+        ? sync_marker.split(":")
+        : null;
+    const authorDisplay = syncParts
+      ? `${syncParts[1]} @ ${syncParts[0]}`
+      : author_name;
     // Meta-object provenance: when this classification was aggregated from a
     // different underlying source (SuperObj member), show which one.
     const fromLinkedObj = obj_id && obj.id && obj_id !== obj.id;
@@ -199,7 +207,13 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
         <ListItem className={styles.classification}>
           <div className={styles.classificationHeader}>
             <span className={(styles as any).classificationUser}>
-              <span>{author_name}</span>
+              {syncParts ? (
+                <Tooltip title={`Sync copy from ${syncParts[0]}`}>
+                  <span>{authorDisplay}</span>
+                </Tooltip>
+              ) : (
+                <span>{authorDisplay}</span>
+              )}
             </span>
             &nbsp;
             <span className={styles.classificationTime}>

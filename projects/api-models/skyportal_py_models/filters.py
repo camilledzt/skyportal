@@ -28,6 +28,7 @@ class FilterResponse(BaseModel):
     altdata: dict[str, Any] | None = None
     autosave: bool | None = None
     stream: StreamResponse | None = None
+    sync_marker: str | None = None
 
 
 class FilterPost(BaseModel):

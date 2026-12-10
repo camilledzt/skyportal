@@ -379,6 +379,7 @@ const CommentThread = ({
             bot,
             system,
             pairID,
+            sync_marker,
           }: any) =>
             system ? (
               <Box key={`system${id}`} sx={systemCommentSx}>
@@ -431,6 +432,7 @@ const CommentThread = ({
                   hoverID={hoverID}
                   shiftID={shiftID}
                   versionSwitch={pairID ? versionSwitch(pairID) : null}
+                  sync_marker={sync_marker}
                 />
               </Box>
             ),
