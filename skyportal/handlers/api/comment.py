@@ -49,7 +49,6 @@ from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
-    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -441,7 +440,6 @@ class CommentHandler(BaseHandler):
                     )
                     try:
                         require_bot_for_marker(marker, sync_bot_link)
-                        refuse_own_marker(marker)
                         expect_marker_kind(marker, "comment")
                     except SyncMarkerRefused as exc:
                         return self.error(str(exc))
