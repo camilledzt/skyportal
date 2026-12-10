@@ -1,0 +1,46 @@
+__all__ = ["PhotometrySyncCopy"]
+
+import sqlalchemy as sa
+from sqlalchemy.orm import relationship
+
+from baselayer.app.models import (
+    AccessibleIfRelatedRowsAreAccessible,
+    Base,
+    restricted,
+)
+
+
+class PhotometrySyncCopy(Base):
+    """Side table marking a Photometry row as a copy received through a group
+    sync link.
+
+    Photometry is a very large table (one row per flux point). Keeping the
+    copy marker out of line means local points pay nothing: only sync copies
+    get a row here. Marker format is the same as other record types
+    (see ``models/sync_copy.py``).
+    """
+
+    __tablename__ = "photometry_sync_copies"
+
+    read = AccessibleIfRelatedRowsAreAccessible(photometry="read")
+    create = update = delete = restricted
+
+    photometry_id = sa.Column(
+        sa.ForeignKey("photometry.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+        index=True,
+        doc="ID of the Photometry row this copy marker applies to.",
+    )
+    photometry = relationship(
+        "Photometry",
+        back_populates="sync_copy",
+        doc="The Photometry row this copy marker applies to.",
+    )
+
+    sync_marker = sa.Column(
+        sa.String,
+        nullable=False,
+        unique=True,
+        doc="Origin marker '<sender>:<author>:photometry:<local_id>'.",
+    )

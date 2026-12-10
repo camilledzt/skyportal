@@ -104,3 +104,12 @@ Source.unsaved_at = sa.Column(
     nullable=True,
     doc="ISO UTC time when the Obj was unsaved from Group.",
 )
+
+# Copy marker: a Source row with sync_marker set is a copy received from
+# another SkyPortal instance via a group sync link. Uniqueness enforced by a partial index declared in
+# the alembic migration (WHERE sync_marker IS NOT NULL).
+Source.sync_marker = sa.Column(
+    sa.String,
+    nullable=True,
+    doc="Origin marker '<sender>:<author>:source:<local_id>'. NULL on local saves.",
+)
