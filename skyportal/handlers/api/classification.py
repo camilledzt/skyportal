@@ -36,6 +36,7 @@ from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
     refuse_own_marker,
+    reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
 )
@@ -403,6 +404,10 @@ class ClassificationHandler(BaseHandler):
                 return self.error(
                     f"Cannot find a classification with ID: {classification_id}."
                 )
+            try:
+                reject_edit_on_copy(c.sync_marker, "edit")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
 
             data = body.model_dump(exclude_unset=True)
             group_ids = data.pop("group_ids", None)
@@ -502,6 +507,10 @@ class ClassificationHandler(BaseHandler):
                 return self.error(
                     f"Cannot find a classification with ID: {classification_id}."
                 )
+            try:
+                reject_edit_on_copy(c.sync_marker, "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
 
             obj_key = c.obj.internal_key
             obj_id = c.obj.id

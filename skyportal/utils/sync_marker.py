@@ -76,3 +76,11 @@ def require_bot_for_marker(marker: str | None, bot_link: GroupSyncLink | None) -
     """A sync_marker is only accepted on a request authenticated as a sync bot."""
     if marker and bot_link is None:
         raise SyncMarkerRefused("Only a sync bot may post a record with a sync_marker.")
+
+
+def reject_edit_on_copy(marker: str | None, action: str = "edit") -> None:
+    """Refuse any local user edit/delete/group-change on a sync copy."""
+    if marker:
+        raise SyncMarkerRefused(
+            f"Cannot {action} a sync copy ({marker}); only its owner instance may change it."
+        )

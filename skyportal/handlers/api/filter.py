@@ -20,6 +20,7 @@ from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
     refuse_own_marker,
+    reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
 )
@@ -259,6 +260,10 @@ class FilterHandler(BaseHandler):
             )
             if f is None:
                 return self.error(f"Cannot find a filter with ID: {filter_id}.")
+            try:
+                reject_edit_on_copy(f.sync_marker, "edit")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
 
             if not await has_admin_access_for_group(
                 self.associated_user_object, f.group_id, session
@@ -368,6 +373,10 @@ class FilterHandler(BaseHandler):
             )
             if f is None:
                 return self.error(f"Cannot find a filter with ID: {filter_id}.")
+            try:
+                reject_edit_on_copy(f.sync_marker, "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
 
             if f.created_by_id != self.associated_user_object.id and not (
                 await has_admin_access_for_group(

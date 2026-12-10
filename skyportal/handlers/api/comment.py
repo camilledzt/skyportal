@@ -50,6 +50,7 @@ from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
     refuse_own_marker,
+    reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
 )
@@ -963,6 +964,10 @@ class CommentHandler(BaseHandler):
                     return self.error(
                         "Could not find any accessible comments.", status=403
                     )
+                try:
+                    reject_edit_on_copy(getattr(c, "sync_marker", None), "edit")
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
                 comment_resource_id_str = str(getattr(c, resource_id_col))
 
                 data = body.model_dump(exclude_unset=True)
@@ -1101,6 +1106,10 @@ class CommentHandler(BaseHandler):
             )
             if c is None:
                 return self.error("Could not find any accessible comments.", status=403)
+            try:
+                reject_edit_on_copy(getattr(c, "sync_marker", None), "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             comment_resource_id_str = str(getattr(c, resource_id_col))
 
             # Resolve push-refresh targets BEFORE deletion using async lookups
