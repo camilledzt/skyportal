@@ -32,6 +32,13 @@ from ...models import (
     User,
 )
 from ...utils.data_access import auto_classification_publishing_async
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    expect_marker_kind,
+    refuse_own_marker,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler
 from .source_labels import add_source_labels
 
@@ -120,18 +127,40 @@ async def post_classification(data, user_id, session):
     if {g.id for g in groups} != set(group_ids):
         raise ValueError(f"Cannot find one or more groups with IDs: {group_ids}.")
 
-    classification = Classification(
-        classification=data["classification"],
-        obj_id=obj_id,
-        origin=origin,
-        probability=probability,
-        ml=ml,
-        taxonomy_id=data["taxonomy_id"],
-        author_id=user.id,
-        author_name=user.username,
-        groups=groups,
-    )
-    session.add(classification)
+    marker = data.get("sync_marker")
+    classification = None
+    if marker is not None:
+        bot_link = await resolve_sync_bot_link(session, session.user_or_token)
+        try:
+            require_bot_for_marker(marker, bot_link)
+            refuse_own_marker(marker)
+            expect_marker_kind(marker, "classification")
+        except SyncMarkerRefused as exc:
+            raise ValueError(str(exc)) from exc
+        classification = await session.scalar(
+            sa.select(Classification).where(Classification.sync_marker == marker)
+        )
+        if classification is not None:
+            classification.classification = data["classification"]
+            classification.origin = origin
+            classification.probability = probability
+            classification.ml = ml
+            classification.taxonomy_id = data["taxonomy_id"]
+
+    if classification is None:
+        classification = Classification(
+            classification=data["classification"],
+            obj_id=obj_id,
+            origin=origin,
+            probability=probability,
+            ml=ml,
+            taxonomy_id=data["taxonomy_id"],
+            author_id=user.id,
+            author_name=user.username,
+            groups=groups,
+            sync_marker=marker,
+        )
+        session.add(classification)
 
     if data.get("vote") is not False:
         session.add(

@@ -16,6 +16,13 @@ from ...utils.gcn_crossmatch import (
     CROSSMATCH_ALTDATA_KEY,
     requeue_crossmatch_for_filter,
 )
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    expect_marker_kind,
+    refuse_own_marker,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler
 from .group import has_admin_access_for_group
 
@@ -176,7 +183,25 @@ class FilterHandler(BaseHandler):
           - filters
         """
         body = self.parse_body(FilterPostBody)
+        marker = body.sync_marker
         async with self.AsyncSession() as session:
+            if marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
+                    expect_marker_kind(marker, "filter")
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc))
+                existing = await session.scalar(
+                    sa.select(Filter).where(Filter.sync_marker == marker)
+                )
+                if existing is not None:
+                    existing.name = body.name
+                    existing.altdata = body.altdata
+                    await session.commit()
+                    return self.success(data={"id": existing.id})
+
             group_stream = await session.scalar(
                 GroupStream.select(session.user_or_token).where(
                     GroupStream.group_id == body.group_id,
@@ -195,6 +220,7 @@ class FilterHandler(BaseHandler):
                 broker_id=body.broker_id,
                 altdata=body.altdata,
                 created_by_id=self.associated_user_object.id,
+                sync_marker=marker,
             )
             session.add(fil)
             await session.commit()

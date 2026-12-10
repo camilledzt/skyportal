@@ -128,6 +128,13 @@ from ...utils.scout_ephemeris import (
 from ...utils.scout_ingest import ANNOTATION_ORIGIN as SCOUT_ANNOTATION_ORIGIN
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
 from ...utils.survey import instrument_name, survey_from_object_id
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    expect_marker_kind,
+    refuse_own_marker,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ...utils.thumbnail import latest_thumbnails
 from ..base import BaseHandler
 from .broker import get_gaia_broker
@@ -1075,6 +1082,16 @@ async def post_source_async(data, user_id, session, refresh_source=True):
             "You must belong to one or more groups before you can add sources."
         )
 
+    marker = data.pop("sync_marker", None)
+    if marker is not None:
+        bot_link = await resolve_sync_bot_link(session, session.user_or_token)
+        try:
+            require_bot_for_marker(marker, bot_link)
+            refuse_own_marker(marker)
+            expect_marker_kind(marker, "source")
+        except SyncMarkerRefused as exc:
+            raise AttributeError(str(exc)) from exc
+
     group_ids = data.pop("group_ids", None)
     if group_ids is None:
         group_ids = user_group_ids
@@ -1098,6 +1115,11 @@ async def post_source_async(data, user_id, session, refresh_source=True):
         raise AttributeError(
             "Invalid group_ids field. Please specify at least "
             "one valid group ID that you belong to."
+        )
+
+    if marker is not None and len(group_ids) != 1:
+        raise AttributeError(
+            "sync_marker requires exactly one group_id (one sync-link, one row)."
         )
 
     ignore_if_in_group_ids = {}
@@ -1259,7 +1281,26 @@ async def post_source_async(data, user_id, session, refresh_source=True):
                 raise AttributeError(
                     f"User does not have power to save to group with ID {group.id}."
                 )
-        if source is not None:
+        if marker is not None:
+            # Sync path: find the row by marker first (retries, updates) and
+            # leave a pre-existing local row untouched (design: "left as it is").
+            marked_source = await session.scalar(
+                sa.select(Source).where(Source.sync_marker == marker)
+            )
+            if marked_source is not None:
+                marked_source.active = True
+            elif source is not None:
+                pass
+            else:
+                session.add(
+                    Source(
+                        obj_id=obj.id,
+                        group_id=group.id,
+                        saved_by_id=saver_per_group_id[group.id].id,
+                        sync_marker=marker,
+                    )
+                )
+        elif source is not None:
             if not source.active:
                 source.saved_by_id = saver_per_group_id[group.id].id
             source.active = True

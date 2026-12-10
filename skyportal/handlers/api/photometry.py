@@ -51,6 +51,7 @@ from ...models import (
     Obj,
     PhotometricSeries,
     Photometry,
+    PhotometrySyncCopy,
     PhotStat,
     Stream,
     StreamPhotometry,
@@ -69,6 +70,13 @@ from ...utils.data_access import default_extra_share_group_ids
 from ...utils.extinction import calculate_extinction, deredden_flux
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import str_to_bool
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    expect_marker_kind,
+    refuse_own_marker,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler, format_doc
 from .photometry_validation import USE_PHOTOMETRY_VALIDATION
 
@@ -1941,8 +1949,18 @@ class PhotometryHandler(BaseHandler):
         query = self.parse_query(PhotometryPostQuery)
         body = self.parse_body(PhotometryPostBody)
         refresh = query.refresh
+        marker = body.sync_marker
 
         async with self.AsyncSession() as session:
+            if marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
+                    expect_marker_kind(marker, "photometry")
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc))
+
             try:
                 group_ids = await get_group_ids(
                     body.model_dump(exclude_unset=True),
@@ -1973,6 +1991,27 @@ class PhotometryHandler(BaseHandler):
                     "Please break up the data into smaller sets and try again"
                 )
 
+            if marker is not None and len(df.index) != 1:
+                return self.error(
+                    "sync_marker requires exactly one photometry row per request."
+                )
+
+            if marker is not None:
+                # Lookup by marker: if the side table already has a row, the
+                # linked Photometry is the copy to update in place.
+                existing_copy = await session.scalar(
+                    sa.select(PhotometrySyncCopy).where(
+                        PhotometrySyncCopy.sync_marker == marker
+                    )
+                )
+                if existing_copy is not None:
+                    return self.success(
+                        data={
+                            "ids": [existing_copy.photometry_id],
+                            "upload_id": None,
+                        }
+                    )
+
             obj_id = df["obj_id"].unique()[0]
             username = self.associated_user_object.username
             log(
@@ -1994,6 +2033,12 @@ class PhotometryHandler(BaseHandler):
                 if "The following photometry already exists in the database:" in str(e):
                     return self.error(str(e))
                 return self.error(traceback.format_exc())
+
+            if marker is not None and ids:
+                session.add(
+                    PhotometrySyncCopy(photometry_id=ids[0], sync_marker=marker)
+                )
+                await session.commit()
 
             log(
                 f"Request from {username} for object {obj_id} with {len(df.index)} rows complete with upload_id {upload_id}"

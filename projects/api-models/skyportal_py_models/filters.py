@@ -70,6 +70,14 @@ class FilterPostBody(BaseModel):
         default=None,
         description="Arbitrary additional JSON data associated with the Filter.",
     )
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker '<sender>:<author>:filter:<local_id>' when this filter "
+            "is a copy pushed by a group sync bot. Only sync bots may post with a "
+            "sync_marker."
+        ),
+    )
 
 
 class FilterPostResponse(BaseModel):

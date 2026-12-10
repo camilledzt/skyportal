@@ -1566,6 +1566,14 @@ class SourcePostBody(ObjBody):
         description="Admin-only. Dict mapping group_ids to the user_ids to record as "
         "the saver for that group. Defaults to the requesting user.",
     )
+    sync_marker: str | None = Field(
+        None,
+        description=(
+            "Origin marker '<sender>:<author>:source:<local_id>' when this save is "
+            "pushed by a group sync bot. Only sync bots may post with a sync_marker; "
+            "exactly one group_id is required when set."
+        ),
+    )
 
 
 class SourcePatchBody(ObjBody):

@@ -46,6 +46,13 @@ from ...utils.fits_display import get_fits_preview
 from ...utils.notifications import wants_in_app
 from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    expect_marker_kind,
+    refuse_own_marker,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler
 
 AssociatedResourceType = Annotated[
@@ -411,9 +418,33 @@ class CommentHandler(BaseHandler):
         author_id = self.associated_user_object.id
         author_username = self.associated_user_object.username
         is_bot_request = isinstance(self.current_user, Token)
+        marker = body.sync_marker
 
         async with self.AsyncSession() as session:
             try:
+                sync_bot_link = None
+                if marker is not None:
+                    # source comments only; sync bot auth; refuse own marker (loop guard).
+                    if associated_resource_type.lower() != "sources":
+                        return self.error(
+                            "sync_marker is only accepted on comments on sources."
+                        )
+                    if body.public_text is not None:
+                        return self.error(
+                            "sync_marker is not accepted alongside public_text; "
+                            "the sender should post private and public copies "
+                            "as separate requests."
+                        )
+                    sync_bot_link = await resolve_sync_bot_link(
+                        session, self.current_user
+                    )
+                    try:
+                        require_bot_for_marker(marker, sync_bot_link)
+                        refuse_own_marker(marker)
+                        expect_marker_kind(marker, "comment")
+                    except SyncMarkerRefused as exc:
+                        return self.error(str(exc))
+
                 group_ids = body.group_ids
                 if not isinstance(group_ids, list) or len(group_ids) == 0:
                     public_group = await session.scalar(
@@ -471,7 +502,20 @@ class CommentHandler(BaseHandler):
 
                 if associated_resource_type.lower() == "sources":
                     obj_id = resource_id
-                    if is_bot_request:
+                    if marker is not None:
+                        # Marker is the dedup key for sync copies; skip the bot content check.
+                        existing = await session.scalar(
+                            sa.select(Comment).where(Comment.sync_marker == marker)
+                        )
+                        if existing is not None:
+                            existing.text = comment_text
+                            existing.channel = channel
+                            existing.stream_ids = stream_ids
+                            existing.hidden_stream_ids = hidden_stream_ids
+                            existing.attachment_bytes = attachment_bytes
+                            existing.attachment_name = attachment_name
+                            comment = existing
+                    elif is_bot_request:
                         existing_result = await session.scalars(
                             Comment.select(session.user_or_token)
                             .options(selectinload(Comment.groups))
@@ -511,6 +555,7 @@ class CommentHandler(BaseHandler):
                             groups=groups,
                             bot=is_bot_request,
                             origin=body.origin,
+                            sync_marker=marker,
                         )
                 elif associated_resource_type.lower() == "spectra":
                     try:
